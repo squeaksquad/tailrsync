@@ -1,5 +1,32 @@
 import Foundation
 
+/// What to copy where, already in rsync's argument form.
+struct TransferJob {
+    var sources: [String]
+    var destination: String
+
+    /// Local files/folders → a folder on the remote machine.
+    static func send(_ sources: [URL], to target: String, folder: String, quote: Bool) -> TransferJob {
+        // No trailing slash on sources: rsync copies each folder itself, not its contents.
+        TransferJob(sources: sources.map { $0.standardizedFileURL.path },
+                    destination: remote(target, withSlash(folder), quote: quote))
+    }
+
+    /// Remote files/folders → a local folder.
+    static func get(_ paths: [String], from target: String, into folder: URL, quote: Bool) -> TransferJob {
+        TransferJob(sources: paths.map { remote(target, $0, quote: quote) },
+                    destination: withSlash(folder.standardizedFileURL.path))
+    }
+
+    private static func remote(_ target: String, _ path: String, quote: Bool) -> String {
+        "\(target):\(quote ? shellQuote(path) : path)"
+    }
+
+    private static func withSlash(_ path: String) -> String {
+        path.hasSuffix("/") ? path : path + "/"
+    }
+}
+
 /// Drives rsync: dry runs, copies with byte-level progress, and verification.
 @MainActor
 final class TransferEngine: ObservableObject {
@@ -57,9 +84,9 @@ final class TransferEngine: ObservableObject {
     // MARK: - Operations
 
     /// Lists what a copy would transfer, without copying.
-    func dryRun(sources: [URL], target: String, destDir: String) async {
+    func dryRun(_ job: TransferJob) async {
         begin(.scanning, "Checking what would be copied…")
-        let scan = await listChanges(sources, target, destDir)
+        let scan = await listChanges(job)
         guard finishIfStopped(scan.status, scan.errors) else { return }
         let files = scan.entries.filter { !$0.isDir }
         log = scan.entries.map { "\($0.isDir ? "dir " : "file") \($0.name)" }
@@ -71,9 +98,9 @@ final class TransferEngine: ObservableObject {
     }
 
     /// Copies, then verifies with a second dry run.
-    func copy(sources: [URL], target: String, destDir: String) async {
+    func copy(_ job: TransferJob) async {
         begin(.scanning, "Scanning…")
-        let scan = await listChanges(sources, target, destDir)
+        let scan = await listChanges(job)
         guard finishIfStopped(scan.status, scan.errors) else { return }
 
         let files = scan.entries.filter { !$0.isDir }
@@ -87,7 +114,7 @@ final class TransferEngine: ObservableObject {
         phase = .copying
         var completed: Int64 = 0, currentSize: Int64 = 0, count = 0
         var errors: [String] = []
-        let args = arguments(sources, target, destDir, dryRun: false)
+        let args = arguments(job, dryRun: false)
         let exit = await stream(args) { [self] line, isError in
             if line.hasPrefix("FILE:"), let e = Entry(String(line.dropFirst(5))) {
                 guard !e.isDir else { return }
@@ -111,7 +138,7 @@ final class TransferEngine: ObservableObject {
 
         phase = .verifying
         status = "Verifying…"
-        let check = await listChanges(sources, target, destDir)
+        let check = await listChanges(job)
         guard finishIfStopped(check.status, check.errors) else { return }
         let differ = check.entries.filter { !$0.isDir }
         log += differ.map { "differs: \($0.name)" }
@@ -122,9 +149,9 @@ final class TransferEngine: ObservableObject {
     }
 
     /// Compares source and destination without copying.
-    func verify(sources: [URL], target: String, destDir: String) async {
+    func verify(_ job: TransferJob) async {
         begin(.verifying, "Comparing…")
-        let check = await listChanges(sources, target, destDir)
+        let check = await listChanges(job)
         guard finishIfStopped(check.status, check.errors) else { return }
         let differ = check.entries.filter { !$0.isDir }
         log = differ.map { "differs: \($0.name)" }
@@ -149,19 +176,15 @@ final class TransferEngine: ObservableObject {
         }
     }
 
-    func arguments(_ sources: [URL], _ target: String, _ destDir: String, dryRun: Bool) -> [String] {
+    func arguments(_ job: TransferJob, dryRun: Bool) -> [String] {
         var args = ["-a", "--partial", "-e", sshCommand]
         args += dryRun ? ["-n", "--out-format=%l|%n"] : ["--progress", "--out-format=FILE:%l|%n"]
-        // No trailing slash on sources: rsync copies each folder itself, not its contents.
-        args += sources.map { $0.standardizedFileURL.path }
-        let dest = destDir.hasSuffix("/") ? destDir : destDir + "/"
-        args.append("\(target):\(quoteRemotePath ? shellQuote(dest) : dest)")
-        return args
+        return args + job.sources + [job.destination]
     }
 
-    private func listChanges(_ sources: [URL], _ target: String, _ destDir: String) async -> (status: Int32, entries: [Entry], errors: [String]) {
+    private func listChanges(_ job: TransferJob) async -> (status: Int32, entries: [Entry], errors: [String]) {
         var entries: [Entry] = [], errors: [String] = []
-        let status = await stream(arguments(sources, target, destDir, dryRun: true)) { line, isError in
+        let status = await stream(arguments(job, dryRun: true)) { line, isError in
             if isError { errors.append(line) } else if let e = Entry(line) { entries.append(e) }
         }
         return (status, entries, errors)

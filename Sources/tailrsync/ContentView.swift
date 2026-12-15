@@ -20,6 +20,10 @@ struct ContentView: View {
     @State private var newFolderName = ""
     @State private var dropTargeted = false
     @State private var showLog = false
+    @AppStorage("direction") private var direction = Direction.send.rawValue
+    @AppStorage("localFolder") private var localFolderPath = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0].path
+    /// Names selected in the remote browser (Get mode).
+    @State private var remoteSelection = Set<String>()
 
     private var target: String? {
         guard let host = selection, !host.isEmpty else { return nil }
@@ -39,7 +43,7 @@ struct ContentView: View {
             if let host = selection {
                 detail(host)
             } else {
-                ContentUnavailableView("Pick a destination", systemImage: "network",
+                ContentUnavailableView("Pick a machine", systemImage: "network",
                                        description: Text("Choose a machine on your tailnet."))
             }
         }
@@ -111,11 +115,18 @@ struct ContentView: View {
 
     // MARK: - Detail
 
+    private var isGet: Bool { direction == Direction.get.rawValue }
+
     private func detail(_ host: String) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             header(host)
-            sourceBox
-            destinationBox(host)
+            if isGet {
+                remoteBox(host, title: "Copy from \(host)  ·  select files or folders, double-click to open")
+                localDestinationBox
+            } else {
+                sourceBox
+                remoteBox(host, title: "Into this folder on \(host)  ·  double-click to open")
+            }
             actionBar
         }
         .padding(16)
@@ -127,6 +138,15 @@ struct ContentView: View {
             if let state = tailnet.link[host] {
                 LinkBadge(state: state)
             }
+            Picker("Direction", selection: $direction) {
+                Label("Send", systemImage: "arrow.up.right").tag(Direction.send.rawValue)
+                Label("Get", systemImage: "arrow.down.left").tag(Direction.get.rawValue)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .help("Send copies from this Mac to \(host). Get copies from \(host) to this Mac.")
+            .disabled(engine.isBusy)
             Spacer()
             Text("User").foregroundStyle(.secondary)
             TextField(userPlaceholder, text: $user)
@@ -135,6 +155,7 @@ struct ContentView: View {
         }
     }
 
+    /// Send: local files and folders to copy.
     private var sourceBox: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 6) {
@@ -175,17 +196,51 @@ struct ContentView: View {
                 .opacity(dropTargeted ? 1 : 0)
         }
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
-            for provider in providers {
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url else { return }
-                    DispatchQueue.main.async { addSource(url) }
+            loadURLs(providers) { addSource($0) }
+            return true
+        }
+    }
+
+    /// Get: the local folder that receives the copy.
+    private var localDestinationBox: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: localFolder.path))
+                        .resizable().frame(width: 18, height: 18)
+                    Text(localFolder.path)
+                        .font(.system(.body, design: .monospaced))
+                        .lineLimit(1).truncationMode(.head)
+                    Spacer()
+                    Button("Choose…", action: chooseLocalFolder)
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([localFolder])
+                    } label: { Image(systemName: "magnifyingglass") }
+                        .help("Show in Finder")
                 }
+                ForEach(selectedRemoteItems) { item in
+                    previewLine(localFolder.appendingPathComponent(item.name).path + (item.isDir ? "/" : ""),
+                                merges: item.isDir && localFolderContains(item.name))
+                }
+            }
+            .padding(4)
+        } label: {
+            Text("Into this folder on this Mac  ·  drop a folder to change it")
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.accentColor, lineWidth: 2)
+                .opacity(dropTargeted ? 1 : 0)
+        }
+        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            loadURLs(providers) { url in
+                if url.hasDirectoryPath { localFolderPath = url.standardizedFileURL.path }
             }
             return true
         }
     }
 
-    private func destinationBox(_ host: String) -> some View {
+    private func remoteBox(_ host: String, title: String) -> some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
@@ -210,35 +265,37 @@ struct ContentView: View {
                 if let error = browser.error {
                     Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
                 }
-                List(visibleFolders, id: \.self) { name in
-                    Label(name, systemImage: "folder")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) { Task { await browser.enter(name) } }
+                // Selecting only matters for Get; Send copies into the open folder.
+                List(visibleItems, selection: isGet ? $remoteSelection : .constant(Set<String>())) { item in
+                    Label {
+                        Text(item.name)
+                    } icon: {
+                        Image(systemName: item.isDir ? "folder.fill" : "doc")
+                            .foregroundStyle(item.isDir ? Color.accentColor : .secondary)
+                    }
+                    .foregroundStyle(item.isDir || isGet ? .primary : .secondary)
+                }
+                .contextMenu(forSelectionType: String.self) { _ in
+                } primaryAction: { names in
+                    guard names.count == 1, let name = names.first,
+                          browser.items.contains(where: { $0.name == name && $0.isDir }) else { return }
+                    Task { await browser.enter(name) }
                 }
                 .listStyle(.bordered(alternatesRowBackgrounds: true))
                 .frame(minHeight: 140)
 
-                if !sources.isEmpty, !browser.path.isEmpty {
+                if !isGet, !sources.isEmpty, !browser.path.isEmpty {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(sources, id: \.self) { url in
-                            HStack(spacing: 6) {
-                                Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
-                                Text(RemoteBrowser.join(browser.path, url.lastPathComponent) + (url.hasDirectoryPath ? "/" : ""))
-                                    .font(.system(.caption, design: .monospaced))
-                                    .lineLimit(1).truncationMode(.middle)
-                                if browser.folders.contains(url.lastPathComponent) {
-                                    Text("merges into existing folder")
-                                        .font(.caption).foregroundStyle(.orange)
-                                }
-                            }
+                            previewLine(RemoteBrowser.join(browser.path, url.lastPathComponent) + (url.hasDirectoryPath ? "/" : ""),
+                                        merges: browser.folders.contains(url.lastPathComponent))
                         }
                     }
                 }
             }
             .padding(4)
         } label: {
-            Text("Into this folder on \(host)  ·  double-click to open")
+            Text(title)
         }
         .alert("New folder", isPresented: $showNewFolder) {
             TextField("Name", text: $newFolderName)
@@ -246,6 +303,20 @@ struct ContentView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Created inside \(browser.path)")
+        }
+        .onChange(of: browser.path) { _, _ in remoteSelection = [] }
+    }
+
+    private func previewLine(_ path: String, merges: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary)
+            Text(path)
+                .font(.system(.caption, design: .monospaced))
+                .lineLimit(1).truncationMode(.middle)
+            if merges {
+                Text("merges into existing folder")
+                    .font(.caption).foregroundStyle(.orange)
+            }
         }
     }
 
@@ -282,12 +353,12 @@ struct ContentView: View {
                         .help("Show what would be copied without copying")
                     Button("Verify") { run(engine.verify) }
                         .help("Check the destination matches the source")
-                    Button("Copy") { run(engine.copy) }
+                    Button(isGet ? "Get" : "Send") { run(engine.copy) }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
                 }
             }
-            .disabled(!engine.isBusy && !canRun)
+            .disabled(!engine.isBusy && job == nil)
             if showLog {
                 ScrollView {
                     Text(engine.log.joined(separator: "\n"))
@@ -303,12 +374,31 @@ struct ContentView: View {
 
     // MARK: - Helpers
 
-    private var visibleFolders: [String] {
-        showHidden ? browser.folders : browser.folders.filter { !$0.hasPrefix(".") }
+    private var visibleItems: [RemoteItem] {
+        showHidden ? browser.items : browser.items.filter { !$0.name.hasPrefix(".") }
     }
 
-    private var canRun: Bool {
-        target != nil && !sources.isEmpty && !browser.path.isEmpty && !browser.loading && browser.error == nil
+    private var selectedRemoteItems: [RemoteItem] {
+        browser.items.filter { remoteSelection.contains($0.name) }
+    }
+
+    private var localFolder: URL { URL(fileURLWithPath: localFolderPath, isDirectory: true) }
+
+    private func localFolderContains(_ name: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: localFolder.appendingPathComponent(name).path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    /// The transfer the buttons would run, or nil if something's missing.
+    private var job: TransferJob? {
+        guard let target, !browser.path.isEmpty, !browser.loading, browser.error == nil else { return nil }
+        if isGet {
+            let paths = selectedRemoteItems.map { RemoteBrowser.join(browser.path, $0.name) }
+            guard !paths.isEmpty else { return nil }
+            return .get(paths, from: target, into: localFolder, quote: engine.quoteRemotePath)
+        }
+        guard !sources.isEmpty else { return nil }
+        return .send(sources, to: target, folder: browser.path, quote: engine.quoteRemotePath)
     }
 
     private var statusIcon: String {
@@ -329,10 +419,18 @@ struct ContentView: View {
         }
     }
 
-    private func run(_ op: @escaping @MainActor ([URL], String, String) async -> Void) {
-        guard let target else { return }
-        let dest = browser.path
-        Task { await op(sources, target, dest) }
+    private func run(_ op: @escaping @MainActor (TransferJob) async -> Void) {
+        guard let job else { return }
+        Task { await op(job) }
+    }
+
+    private func loadURLs(_ providers: [NSItemProvider], _ handle: @escaping @MainActor (URL) -> Void) {
+        for provider in providers {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                DispatchQueue.main.async { MainActor.assumeIsolated { handle(url) } }
+            }
+        }
     }
 
     private func addSource(_ url: URL) {
@@ -347,6 +445,16 @@ struct ContentView: View {
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
         if panel.runModal() == .OK { panel.urls.forEach(addSource) }
+    }
+
+    private func chooseLocalFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = localFolder
+        panel.prompt = "Choose"
+        if panel.runModal() == .OK, let url = panel.url { localFolderPath = url.standardizedFileURL.path }
     }
 
     private func hostChanged(_ host: String?) {
@@ -371,6 +479,10 @@ struct ContentView: View {
         guard let target else { return }
         Task { await browser.open(target: target, path: RemoteBrowser.lastPath(for: target)) }
     }
+}
+
+enum Direction: String {
+    case send, get
 }
 
 private struct HostRow: View {

@@ -1,10 +1,17 @@
 import Foundation
 
-/// Browses folders on the remote machine over SSH.
+struct RemoteItem: Identifiable, Hashable {
+    let name: String
+    let isDir: Bool
+    var id: String { name }
+}
+
+/// Browses the remote machine's filesystem over SSH.
 @MainActor
 final class RemoteBrowser: ObservableObject {
     @Published private(set) var path = ""
-    @Published private(set) var folders: [String] = []
+    @Published private(set) var items: [RemoteItem] = []
+    var folders: [String] { items.filter(\.isDir).map(\.name) }
     @Published private(set) var loading = false
     @Published var error: String?
 
@@ -36,7 +43,7 @@ final class RemoteBrowser: ObservableObject {
                 return
             }
             error = r.errorText.isEmpty ? "ssh exited with status \(r.status)." : r.errorText
-            folders = []
+            items = []
             return
         }
         guard let first = r.out.first else {
@@ -44,10 +51,12 @@ final class RemoteBrowser: ObservableObject {
             return
         }
         self.path = first
-        folders = r.out.dropFirst()
-            .filter { $0.hasSuffix("/") }
-            .map { String($0.dropLast()) }
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        // `ls -p` marks folders with a trailing slash. Folders sort first.
+        items = r.out.dropFirst()
+            .map { $0.hasSuffix("/") ? RemoteItem(name: String($0.dropLast()), isDir: true) : RemoteItem(name: $0, isDir: false) }
+            .sorted { a, b in
+                a.isDir != b.isDir ? a.isDir : a.name.localizedStandardCompare(b.name) == .orderedAscending
+            }
         UserDefaults.standard.set(first, forKey: "path.\(target)")
     }
 

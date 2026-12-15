@@ -41,13 +41,14 @@ final class TransferEngineTests: XCTestCase {
 
         let engine = TransferEngine(sshCommand: try fakeSSH())
         let source = root.appendingPathComponent("src/My Folder")
+        let job = TransferJob.send([source], to: "fakehost", folder: dest.path, quote: engine.quoteRemotePath)
 
-        await engine.dryRun(sources: [source], target: "fakehost", destDir: dest.path)
+        await engine.dryRun(job)
         XCTAssertEqual(engine.phase, .finished, engine.status)
         XCTAssertFalse(FileManager.default.fileExists(atPath: dest.appendingPathComponent("My Folder").path),
                        "dry run must not copy")
 
-        await engine.copy(sources: [source], target: "fakehost", destDir: dest.path)
+        await engine.copy(job)
         XCTAssertEqual(engine.phase, .finished, engine.status)
         XCTAssertTrue(engine.status.contains("verified"), engine.status)
         XCTAssertEqual(engine.bytesDone, 2_000_010)
@@ -56,18 +57,41 @@ final class TransferEngineTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dest.appendingPathComponent("big file.bin").path),
                        "contents must not spill into the destination")
 
-        await engine.verify(sources: [source], target: "fakehost", destDir: dest.path)
+        await engine.verify(job)
         XCTAssertTrue(engine.status.hasPrefix("In sync"), engine.status)
 
         try write("src/My Folder/new.txt", bytes: 5)
-        await engine.verify(sources: [source], target: "fakehost", destDir: dest.path)
+        await engine.verify(job)
         XCTAssertTrue(engine.status.hasPrefix("1 file"), engine.status)
+    }
+
+    func testGetPullsSelectedItemsIntoLocalFolder() async throws {
+        try write("remote side/My Folder/sub dir/a.txt", bytes: 10)
+        try write("remote side/b file.txt", bytes: 1_000)
+        try write("remote side/not selected.txt", bytes: 5)
+        let remote = root.appendingPathComponent("remote side").path
+        let local = root.appendingPathComponent("local dest")
+        try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
+
+        let engine = TransferEngine(sshCommand: try fakeSSH())
+        let job = TransferJob.get([remote + "/My Folder", remote + "/b file.txt"], from: "fakehost",
+                                  into: local, quote: engine.quoteRemotePath)
+        await engine.copy(job)
+        XCTAssertEqual(engine.phase, .finished, engine.status)
+        XCTAssertEqual(engine.bytesDone, 1_010)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: local.appendingPathComponent("My Folder/sub dir/a.txt").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: local.appendingPathComponent("b file.txt").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: local.appendingPathComponent("not selected.txt").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: local.appendingPathComponent("sub dir").path))
+
+        await engine.verify(job)
+        XCTAssertTrue(engine.status.hasPrefix("In sync"), engine.status)
     }
 
     func testFailureIsReported() async throws {
         let engine = TransferEngine(sshCommand: "/usr/bin/false")
         try write("src/x.txt", bytes: 1)
-        await engine.copy(sources: [root.appendingPathComponent("src/x.txt")], target: "nohost", destDir: "/tmp")
+        await engine.copy(.send([root.appendingPathComponent("src/x.txt")], to: "nohost", folder: "/tmp", quote: true))
         XCTAssertEqual(engine.phase, .failed, engine.status)
     }
 

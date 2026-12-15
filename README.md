@@ -3,8 +3,10 @@
 A small macOS app for copying folders to machines on your Tailscale tailnet with rsync over SSH.
 
 - Pick a destination from your tailnet (`tailscale status`), or add an SSH host or alias.
-- Browse the remote filesystem over SSH and double-click into folders. You can also create a folder there.
-- Drop folders or files in. Each folder is always copied *as a folder* into the destination; the app never strips a trailing slash and spills its contents.
+- Browse the remote filesystem (files and folders) over SSH and double-click into folders. You can also create a folder there.
+- **Send** copies from this Mac: drop folders or files in, then open the destination folder on the remote machine.
+- **Get** copies to this Mac: select files or folders in the remote browser (⌘-click for several), then choose a local folder (Downloads by default).
+- Folders are always copied *as folders*; the app never strips a trailing slash and spills their contents.
 - **Dry Run** shows what would be copied. **Copy** shows byte progress, then verifies with a second dry run. **Verify** compares the source and destination at any time. A cancelled copy resumes where it left off.
 - Shows whether the Tailscale path to the machine is direct or relayed through DERP, which is slower.
 - Paths with spaces work. The app quotes the remote path for openrsync and rsync < 3.2.4, and leaves it alone for newer rsync.
