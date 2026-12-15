@@ -1,4 +1,4 @@
-// Renders the tailrsync app icon (a nine-tailed fox) and builds AppIcon.icns.
+// Renders the tailrsync app icon (a sitting cartoon nine-tailed fox) and builds AppIcon.icns.
 // Usage: swift Icon/make-icon.swift   (run from the repo root)
 import AppKit
 
@@ -34,112 +34,160 @@ ctx.drawRadialGradient(gradient([rgb(0xFFD9A0, 0.35), rgb(0xFFD9A0, 0)]),
                        startCenter: CGPoint(x: 512, y: 470), startRadius: 0,
                        endCenter: CGPoint(x: 512, y: 470), endRadius: 380, options: [])
 
-// Nine tails fanned behind the head, each a curved flame with a pale tip.
-let pivot = CGPoint(x: 512, y: 700)
+// A sitting cartoon fox with nine fluffy tails fanned out behind it.
+// Every shape gets a thick plum outline, sticker style.
+let ink = rgb(0x2A1838)
+let outline: CGFloat = 14
+
+/// Fills a path (optionally with a gradient), then outlines it.
+func shape(_ path: CGPath, fill: CGColor, gradientColors: [CGColor]? = nil,
+           from: CGPoint = .zero, to: CGPoint = .zero, extra: (() -> Void)? = nil) {
+    ctx.addPath(path); ctx.setFillColor(fill); ctx.fillPath()
+    if gradientColors != nil || extra != nil {
+        ctx.saveGState()
+        ctx.addPath(path); ctx.clip()
+        if let g = gradientColors { ctx.drawLinearGradient(gradient(g), start: from, end: to, options: []) }
+        extra?()
+        ctx.restoreGState()
+    }
+    ctx.addPath(path)
+    ctx.setLineWidth(outline); ctx.setLineJoin(.round); ctx.setLineCap(.round)
+    ctx.setStrokeColor(ink); ctx.strokePath()
+}
+
+func ellipse(_ cx: CGFloat, _ cy: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGPath {
+    CGPath(ellipseIn: CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h), transform: nil)
+}
+
+let orangeTop = rgb(0xFFA23F), orangeBottom = rgb(0xEC6A1E), cream = rgb(0xFFF4E4)
+
+// Tails.
+let pivot = CGPoint(x: 512, y: 790)
+// Angles skip the ears' direction so every tail shows: one up the middle, four each side.
+let tailAngles: [CGFloat] = [-80, -63, -46, -30, 0, 30, 46, 63, 80]
+let tailLengths: [CGFloat] = [365, 405, 445, 470, 505, 470, 445, 405, 365]
 for i in 0..<9 {
-    let t = CGFloat(i) / 8                  // 0…1 left to right
-    let angle = (-80 + 160 * t) * .pi / 180  // radians from straight up
-    let length: CGFloat = 420 - abs(t - 0.5) * 120
-    let width: CGFloat = 58
-    let bend: CGFloat = (t - 0.5) * 90       // tips curl outward
+    let angle = tailAngles[i] * .pi / 180
+    let length = tailLengths[i]
+    let w: CGFloat = 50
+    let bend: CGFloat = tailAngles[i] * 0.5
 
     let tail = CGMutablePath()
-    tail.move(to: .zero)
+    tail.move(to: CGPoint(x: -18, y: 0))
     tail.addCurve(to: CGPoint(x: bend, y: -length),
-                  control1: CGPoint(x: width * 1.1, y: -length * 0.35),
-                  control2: CGPoint(x: width * 0.7 + bend, y: -length * 0.85))
-    tail.addCurve(to: .zero,
-                  control1: CGPoint(x: -width * 0.7 + bend, y: -length * 0.85),
-                  control2: CGPoint(x: -width * 1.1, y: -length * 0.35))
+                  control1: CGPoint(x: -w * 1.35, y: -length * 0.3),
+                  control2: CGPoint(x: -w * 1.05 + bend, y: -length * 0.97))
+    tail.addCurve(to: CGPoint(x: 18, y: 0),
+                  control1: CGPoint(x: w * 1.05 + bend, y: -length * 0.97),
+                  control2: CGPoint(x: w * 1.35, y: -length * 0.3))
+    tail.closeSubpath()
 
     ctx.saveGState()
     ctx.translateBy(x: pivot.x, y: pivot.y)
     ctx.rotate(by: angle)
-    ctx.setShadow(offset: CGSize(width: 0, height: 6), blur: 14, color: rgb(0x000000, 0.35))
-    ctx.addPath(tail); ctx.setFillColor(rgb(0xE8661C)); ctx.fillPath()
-    ctx.setShadow(offset: .zero, blur: 0, color: nil)
-    ctx.addPath(tail); ctx.clip()
-    ctx.drawLinearGradient(gradient([rgb(0x9E2A14), rgb(0xD9531C), rgb(0xF89A35)]),
-                           start: .zero, end: CGPoint(x: bend, y: -length), options: [])
-    // Pale tip.
-    ctx.setFillColor(rgb(0xFFF3E0))
-    ctx.fillEllipse(in: CGRect(x: bend - 80, y: -length - 50, width: 160, height: 135))
+    shape(tail, fill: orangeBottom, gradientColors: [rgb(0xD4501A), rgb(0xFF9A3A)],
+          from: .zero, to: CGPoint(x: bend, y: -length)) {
+        // Fluffy white tip with a scalloped edge.
+        let tipY = -length + 72
+        ctx.setFillColor(cream)
+        ctx.fillEllipse(in: CGRect(x: bend - 90, y: -length - 50, width: 180, height: 112))
+        for dx: CGFloat in [-32, 0, 32] {
+            ctx.fillEllipse(in: CGRect(x: bend + dx - 22, y: tipY - 22, width: 44, height: 38))
+        }
+    }
     ctx.restoreGState()
 }
 
-// Head, scaled down and set low so all nine tails show.
-ctx.saveGState()
-ctx.translateBy(x: 512, y: 700)
-ctx.scaleBy(x: 0.72, y: 0.72)
-ctx.translateBy(x: -512, y: -610)
-
-func poly(_ pts: [(CGFloat, CGFloat)], dx: CGFloat = 512, dy: CGFloat = 610) -> CGPath {
-    let p = CGMutablePath()
-    p.addLines(between: pts.map { CGPoint(x: $0.0 + dx, y: $0.1 + dy) })
-    p.closeSubpath()
-    return p
+// Body: a sitting pear shape with a cream bib.
+let body = CGMutablePath()
+body.move(to: CGPoint(x: 512, y: 600))
+body.addCurve(to: CGPoint(x: 640, y: 850), control1: CGPoint(x: 610, y: 600), control2: CGPoint(x: 665, y: 760))
+body.addCurve(to: CGPoint(x: 384, y: 850), control1: CGPoint(x: 600, y: 885), control2: CGPoint(x: 424, y: 885))
+body.addCurve(to: CGPoint(x: 512, y: 600), control1: CGPoint(x: 359, y: 760), control2: CGPoint(x: 414, y: 600))
+body.closeSubpath()
+shape(body, fill: orangeBottom, gradientColors: [orangeTop, orangeBottom],
+      from: CGPoint(x: 512, y: 600), to: CGPoint(x: 512, y: 880)) {
+    ctx.setFillColor(cream)
+    ctx.addPath(ellipse(512, 760, 150, 230)); ctx.fillPath()
 }
-let earL = poly([(-150, -40), (-175, -205), (-40, -95)])
-let earR = poly([(150, -40), (40, -95), (175, -205)])  // same winding as earL so fills union
-let face = CGMutablePath()
-face.move(to: CGPoint(x: 512 - 165, y: 610 - 95))
-face.addQuadCurve(to: CGPoint(x: 512 + 165, y: 610 - 95), control: CGPoint(x: 512, y: 610 - 150))
-face.addLine(to: CGPoint(x: 512 + 205, y: 610 + 45))
-face.addQuadCurve(to: CGPoint(x: 512, y: 610 + 215), control: CGPoint(x: 512 + 120, y: 610 + 150))
-face.addQuadCurve(to: CGPoint(x: 512 - 205, y: 610 + 45), control: CGPoint(x: 512 - 120, y: 610 + 150))
-face.closeSubpath()
 
+// Front paws.
+for x: CGFloat in [470, 554] {
+    shape(ellipse(x, 858, 78, 48), fill: cream)
+}
+
+// Head, drawn around (512, 500).
+let hx: CGFloat = 512, hy: CGFloat = 500
+
+// Scale the head down a touch so the tails show around it.
 ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: 10), blur: 22, color: rgb(0x000000, 0.45))
-// A night-coloured outline separates the head from the tails.
-for p in [earL, earR, face] as [CGPath] { ctx.addPath(p) }
-ctx.setLineJoin(.round)
-ctx.setLineWidth(22); ctx.setStrokeColor(rgb(0x1A1A40)); ctx.strokePath()
-ctx.restoreGState()
-for p in [earL, earR, face] as [CGPath] { ctx.addPath(p) }
-ctx.setFillColor(rgb(0xF0782A)); ctx.fillPath()
+ctx.translateBy(x: 512, y: 515)
+ctx.scaleBy(x: 0.9, y: 0.9)
+ctx.translateBy(x: -512, y: -500)
 
-// Face shading.
-ctx.saveGState()
-for p in [earL, earR, face] as [CGPath] { ctx.addPath(p) }
-ctx.clip()
-ctx.drawLinearGradient(gradient([rgb(0xFFA746), rgb(0xEE7426)]),
-                       start: CGPoint(x: 512, y: 400), end: CGPoint(x: 512, y: 830), options: [])
-ctx.restoreGState()
-
-// Inner ears.
-ctx.setFillColor(rgb(0x3A1E2E))
-ctx.addPath(poly([(-137, -55), (-157, -168), (-70, -97)])); ctx.fillPath()
-ctx.addPath(poly([(137, -55), (157, -168), (70, -97)])); ctx.fillPath()
-
-// White cheeks and muzzle.
-let muzzle = CGMutablePath()
-muzzle.move(to: CGPoint(x: 512 - 205, y: 610 + 45))
-muzzle.addQuadCurve(to: CGPoint(x: 512, y: 610 + 70), control: CGPoint(x: 512 - 90, y: 610 + 20))
-muzzle.addQuadCurve(to: CGPoint(x: 512 + 205, y: 610 + 45), control: CGPoint(x: 512 + 90, y: 610 + 20))
-muzzle.addQuadCurve(to: CGPoint(x: 512, y: 610 + 215), control: CGPoint(x: 512 + 120, y: 610 + 150))
-muzzle.addQuadCurve(to: CGPoint(x: 512 - 205, y: 610 + 45), control: CGPoint(x: 512 - 120, y: 610 + 150))
-ctx.addPath(muzzle); ctx.setFillColor(rgb(0xFFF6EC)); ctx.fillPath()
-
-// Eyes: dark almonds with a glint.
+// Ears first, so the head overlaps their bases.
 for side: CGFloat in [-1, 1] {
-    let eye = CGMutablePath()
-    let cx = 512 + side * 78, cy: CGFloat = 610 + 2
-    eye.move(to: CGPoint(x: cx - side * 38, y: cy + 10))
-    eye.addQuadCurve(to: CGPoint(x: cx + side * 40, y: cy - 16), control: CGPoint(x: cx, y: cy - 30))
-    eye.addQuadCurve(to: CGPoint(x: cx - side * 38, y: cy + 10), control: CGPoint(x: cx + side * 8, y: cy + 26))
-    ctx.addPath(eye); ctx.setFillColor(rgb(0x24131C)); ctx.fillPath()
-    ctx.setFillColor(rgb(0xFFFFFF, 0.9))
-    ctx.fillEllipse(in: CGRect(x: cx + side * 6 - 7, y: cy - 12, width: 14, height: 14))
+    let ear = CGMutablePath()
+    ear.move(to: CGPoint(x: hx + side * 150, y: hy - 40))
+    ear.addQuadCurve(to: CGPoint(x: hx + side * 165, y: hy - 235), control: CGPoint(x: hx + side * 195, y: hy - 150))
+    ear.addQuadCurve(to: CGPoint(x: hx + side * 30, y: hy - 125), control: CGPoint(x: hx + side * 95, y: hy - 205))
+    ear.closeSubpath()
+    shape(ear, fill: orangeTop) {
+        let inner = CGMutablePath()
+        inner.move(to: CGPoint(x: hx + side * 135, y: hy - 70))
+        inner.addQuadCurve(to: CGPoint(x: hx + side * 155, y: hy - 200), control: CGPoint(x: hx + side * 165, y: hy - 140))
+        inner.addQuadCurve(to: CGPoint(x: hx + side * 65, y: hy - 125), control: CGPoint(x: hx + side * 105, y: hy - 180))
+        inner.closeSubpath()
+        ctx.addPath(inner); ctx.setFillColor(rgb(0x5B2A4C)); ctx.fillPath()
+    }
 }
 
-// Nose.
+// Big round head with fluffy cheek tufts.
+let head = CGMutablePath()
+head.move(to: CGPoint(x: hx, y: hy - 150))
+head.addCurve(to: CGPoint(x: hx + 178, y: hy + 30), control1: CGPoint(x: hx + 120, y: hy - 152), control2: CGPoint(x: hx + 182, y: hy - 70))
+head.addLine(to: CGPoint(x: hx + 215, y: hy + 62))   // cheek tuft
+head.addCurve(to: CGPoint(x: hx + 120, y: hy + 128), control1: CGPoint(x: hx + 190, y: hy + 105), control2: CGPoint(x: hx + 160, y: hy + 120))
+head.addCurve(to: CGPoint(x: hx, y: hy + 145), control1: CGPoint(x: hx + 85, y: hy + 140), control2: CGPoint(x: hx + 40, y: hy + 145))
+head.addCurve(to: CGPoint(x: hx - 120, y: hy + 128), control1: CGPoint(x: hx - 40, y: hy + 145), control2: CGPoint(x: hx - 85, y: hy + 140))
+head.addCurve(to: CGPoint(x: hx - 215, y: hy + 62), control1: CGPoint(x: hx - 160, y: hy + 120), control2: CGPoint(x: hx - 190, y: hy + 105))
+head.addLine(to: CGPoint(x: hx - 178, y: hy + 30))
+head.addCurve(to: CGPoint(x: hx, y: hy - 150), control1: CGPoint(x: hx - 182, y: hy - 70), control2: CGPoint(x: hx - 120, y: hy - 152))
+head.closeSubpath()
+shape(head, fill: orangeTop, gradientColors: [rgb(0xFFAE4A), orangeBottom],
+      from: CGPoint(x: hx, y: hy - 150), to: CGPoint(x: hx, y: hy + 150)) {
+    // Cream lower face.
+    ctx.setFillColor(cream)
+    ctx.addPath(ellipse(hx - 85, hy + 95, 230, 150)); ctx.fillPath()
+    ctx.addPath(ellipse(hx + 85, hy + 95, 230, 150)); ctx.fillPath()
+}
+
+// Big shiny eyes.
+for side: CGFloat in [-1, 1] {
+    let cx = hx + side * 72, cy = hy + 5
+    ctx.addPath(ellipse(cx, cy, 58, 74)); ctx.setFillColor(ink); ctx.fillPath()
+    ctx.setFillColor(rgb(0xFFFFFF))
+    ctx.fillEllipse(in: CGRect(x: cx - 4, y: cy - 28, width: 22, height: 22))
+    ctx.fillEllipse(in: CGRect(x: cx - 18, y: cy + 10, width: 10, height: 10))
+}
+
+// Blush.
+ctx.setFillColor(rgb(0xFF7B7B, 0.45))
+ctx.fillEllipse(in: CGRect(x: hx - 160, y: hy + 48, width: 62, height: 30))
+ctx.fillEllipse(in: CGRect(x: hx + 98, y: hy + 48, width: 62, height: 30))
+
+// Nose and a little "w" smile.
 let nose = CGMutablePath()
-nose.move(to: CGPoint(x: 512 - 26, y: 610 + 178))
-nose.addQuadCurve(to: CGPoint(x: 512 + 26, y: 610 + 178), control: CGPoint(x: 512, y: 610 + 168))
-nose.addQuadCurve(to: CGPoint(x: 512 - 26, y: 610 + 178), control: CGPoint(x: 512, y: 610 + 212))
-ctx.addPath(nose); ctx.setFillColor(rgb(0x24131C)); ctx.fillPath()
-ctx.restoreGState()  // head transform
+nose.move(to: CGPoint(x: hx - 22, y: hy + 62))
+nose.addQuadCurve(to: CGPoint(x: hx + 22, y: hy + 62), control: CGPoint(x: hx, y: hy + 52))
+nose.addQuadCurve(to: CGPoint(x: hx - 22, y: hy + 62), control: CGPoint(x: hx, y: hy + 92))
+ctx.addPath(nose); ctx.setFillColor(ink); ctx.fillPath()
+let mouth = CGMutablePath()
+mouth.move(to: CGPoint(x: hx - 30, y: hy + 92))
+mouth.addQuadCurve(to: CGPoint(x: hx, y: hy + 88), control: CGPoint(x: hx - 15, y: hy + 108))
+mouth.addQuadCurve(to: CGPoint(x: hx + 30, y: hy + 92), control: CGPoint(x: hx + 15, y: hy + 108))
+ctx.addPath(mouth); ctx.setLineWidth(8); ctx.setStrokeColor(ink); ctx.strokePath()
+ctx.restoreGState()  // head scale
 ctx.restoreGState()  // tile clip
 
 // Write the 1024px master, then the .iconset and .icns.
