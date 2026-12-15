@@ -1,5 +1,7 @@
 # tailrsync
 
+<img src="Icon/AppIcon-1024.png" width="128" alt="tailrsync icon: a nine-tailed fox">
+
 A small macOS app for copying folders to machines on your Tailscale tailnet with rsync over SSH.
 
 - Pick a destination from your tailnet (`tailscale status`), or add an SSH host or alias.
@@ -35,4 +37,5 @@ scripts/release.sh 0.3.0 "What changed"   # bumps VERSION, tests, builds, tags, 
 scripts/build-app.sh       # → build/tailrsync.app (ad-hoc signed)
 swift test                 # engine tests against a simulated remote shell
 swift run                  # run without bundling
+swift Icon/make-icon.swift # regenerate the app icon
 ```
